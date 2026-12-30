@@ -1,0 +1,17 @@
+// 每格一个 32 位提案：动作 4 位、竞争优先级 4 位、产物 8 位、寿命 16 位。
+// SWAP 向下，DIAGONAL_SWAP 只用于水油界面。LOCK 表示本步已反应或消散，不能再移动。
+const uint STAY = 0u, LOCK = 1u, SWAP = 2u;
+const uint DIAGONAL_SWAP = 9u;
+// 相邻水油界面逐步交替方向，每步一个目标最多收到一个对角交换申请。
+ivec2 oil_offset() { return ivec2((tick & 1u) == 0u ? 1 : -1, 1); }
+const uint DOWN = 3u, DL = 4u, DR = 5u, LEFT = 6u, RIGHT = 7u, UP = 8u;
+const ivec2 DELTA[9] = ivec2[9](
+    ivec2(0), ivec2(0), ivec2(0, 1), ivec2(0, 1), ivec2(-1, 1),
+    ivec2(1, 1), ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1)
+);
+uint plan(uint action, uint rank, uint id, uint life) {
+    return action | (rank << 4) | (id << 8) | (life << 16);
+}
+uint action_of(uint v) { return v & 15u; }
+uint material_of(uint v) { return (v >> 8) & 255u; }
+vec4 unpack_cell(uint v) { return cell(material_of(v), v >> 16); }

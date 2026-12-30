@@ -1,0 +1,13 @@
+// 每个批次开始时将 dirty 扩展一圈写入 enabled，同时清空新一轮的 dirty。
+layout(set = 0, binding = 0, std430) buffer Tiles {
+    uint count;
+    uint dirty[256];
+    uint enabled[256];
+} tiles;
+
+int tile_of(ivec2 p) {
+    return (p.y / CHUNK) * tiles_x + p.x / CHUNK;
+}
+void wake(ivec2 p) {
+    atomicOr(tiles.dirty[tile_of(p)], 1u);
+}

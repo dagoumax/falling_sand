@@ -1,0 +1,29 @@
+// 前八个字由 GPUWorld 设置，余下参数来自 materials.gd。
+layout(push_constant, std430) uniform Params {
+    uint tick;
+    int phase;
+    ivec2 mouse;
+    int width;
+    int radius;
+    int tiles_x;
+    uint brush;
+    uint EMPTY, WALL, SAND, WATER, OIL, FIRE, SMOKE, STONE, LAVA;
+    uint NMAT, MAX_HP, SMOKE_LIFE, FIRE_LIFE;
+    uint pad0, pad1, pad2;
+};
+
+const int CHUNK = 64;
+bool inside(ivec2 p) {
+    return all(greaterThanEqual(p, ivec2(0))) && all(lessThan(p, ivec2(width)));
+}
+int index_of(ivec2 p) {
+    return p.y * width + p.x;
+}
+uint hash_u(ivec2 p, uint seed) {
+    uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u + seed * 1442695041u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    return h ^ (h >> 16u);
+}
+vec4 cell(uint m, uint life) {
+    return vec4(float(m), float(life), m == STONE ? float(MAX_HP) : 0.0, 1.0);
+}

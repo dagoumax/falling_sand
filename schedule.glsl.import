@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://o7a561qyd5w8"
+path="res://.godot/imported/schedule.glsl-11574c3e0254758dd3230bb369efca39.res"
+
+[deps]
+
+source_file="res://schedule.glsl"
+dest_files=["res://.godot/imported/schedule.glsl-11574c3e0254758dd3230bb369efca39.res"]
+
+[params]
+
