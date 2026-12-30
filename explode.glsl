@@ -10,8 +10,12 @@ layout(set = 0, binding = 2, std430) buffer Reservations { uint claims[]; };
 void damage(ivec2 p, vec4 old, float f) {
     uint m = uint(old.r);
     vec4 next = old;
-    if (m == STONE) {
-        next.b -= f * 160.0;
+    if (m == ICE && f > 0.27) {
+        next = cell(WATER, 0u);
+    } else if (m == WOOD && f > 0.12) {
+        if (next.g <= 0.0) next.g = 168.0; // 点燃不能修复腐蚀或重置燃烧进度
+    } else if (m == STONE || m == BEAM || m == CHARCOAL || m == METAL) {
+        next.b -= f * (m == METAL ? 48.0 : 160.0);
         if (next.b <= 0.0) next = cell(SAND, 0u);
     } else if ((m == SAND || m == WATER || m == LAVA) && f > 0.6) {
         next = (hash_u(p, tick ^ 43u) & 3u) == 0u
@@ -21,6 +25,8 @@ void damage(ivec2 p, vec4 old, float f) {
     } else if ((m == FIRE || m == SMOKE) && f > 0.4) {
         next = cell(EMPTY, 0u);
     }
+    if (gas_cell(uint(next.r))) next.b = max(next.b, 108.0 * f * f);
+    if (solid(m) && m != WALL && !gas_cell(uint(next.r))) next.a += f * 185.0;
     if (next != old) {
         imageStore(state_img, p, next);
         wake(p);
@@ -45,7 +51,7 @@ void main() {
         return;
     }
     uint m = uint(old.r);
-    if (dist < float(radius) * 0.5 || m == EMPTY || m == WALL || m == STONE) return;
+    if (dist < float(radius) * 0.5 || m == EMPTY || solid(m)) return;
     uint attempt = uint((phase - 1) / 2);
     uint jitter = ((hash_u(p, tick) & 7u) + attempt * 5u) & 15u;
     float push = float(radius) + 3.0 + float(jitter) * 0.7;
@@ -56,8 +62,14 @@ void main() {
     if ((phase & 1) != 0) {
         if (uint(imageLoad(state_img, t).r) == EMPTY) atomicMax(claims[index_of(t)], ticket);
     } else if (claims[index_of(t)] == ticket) {
+        // 抛出的气体带走热量，压力留在原坐标，与常规移动相同。
+        vec4 vacated = cell(EMPTY, 0u);
+        if (gas_cell(m)) {
+            vacated.b = old.b;
+            old.b = imageLoad(state_img, t).b;
+        }
         imageStore(state_img, t, old);
-        imageStore(state_img, p, cell(EMPTY, 0u));
+        imageStore(state_img, p, vacated);
         wake(t);
         wake(p);
     }

@@ -29,6 +29,7 @@ ivec2 accepted_from(ivec2 p) {
 
 // 源和目标使用相同裁决。每个方向最多一个候选，同优先级按固定顺序破平。
 uint winner(ivec2 target) {
+    if (action_of(proposal(target)) == LOCK) return 0u;
     uint best = 0u, best_rank = 0u;
     for (uint d = DOWN; d <= UP; ++d) {
         ivec2 src = target - DELTA[d];
@@ -42,12 +43,20 @@ uint winner(ivec2 target) {
     return best;
 }
 
+// 计时、温度和耐久随源格搬移；仅换材质时重新赋予默认属性。
+vec4 payload(ivec2 src, uint v) {
+    vec4 s = imageLoad(state_in, src);
+    if (uint(s.r) != material_of(v)) return unpack_cell(v);
+    s.g = float(v >> 16);
+    return s;
+}
+
 vec4 resolve_cell(ivec2 p, vec4 old, uint v) {
     uint d = action_of(v);
-    if (d == LOCK) return unpack_cell(v);
+    if (d == LOCK) return payload(p, v);
     if (uint(old.r) == EMPTY) {
         uint incoming = winner(p);
-        return incoming == 0u ? old : unpack_cell(incoming);
+        return incoming == 0u ? old : payload(p - DELTA[action_of(incoming)], incoming);
     }
     ivec2 src = accepted_from(p);
     if (src != p) return imageLoad(state_in, src);
@@ -58,7 +67,7 @@ vec4 resolve_cell(ivec2 p, vec4 old, uint v) {
         return cell(EMPTY, 0u);
     }
     // 竞争失败时仍要让火烟老化；石头保留爆炸后的实际血量。
-    return uint(old.r) == STONE ? old : unpack_cell(v);
+    return payload(p, v);
 }
 
 void main() {
@@ -67,6 +76,7 @@ void main() {
     vec4 old = imageLoad(state_in, p);
     uint v = moves[index_of(p)];
     vec4 next = resolve_cell(p, old, v);
+    if (gas_cell(uint(next.r))) next.b = gas_cell(uint(old.r)) ? old.b : 0.0;
     imageStore(state_out, p, next);
     if (next != old || action_of(v) != STAY) wake(p);
 }

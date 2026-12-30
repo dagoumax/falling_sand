@@ -37,6 +37,16 @@ void main() {
     }
     else if (id == FIRE) col = fire_color(clamp(float(life) / 240.0, 0.0, 1.0));
     else if (id == SMOKE) col = vec3(0.34, 0.33, 0.35);
+    else if (id == ICE) col = vec3(0.55, 0.90, 1.0);
+    else if (id == WOOD) col = life > 0u ? vec3(0.89, 0.26, 0.06) : vec3(0.52, 0.28, 0.12);
+    else if (id == CHARCOAL) col = vec3(0.14, 0.12, 0.17);
+    else if (id == METAL) col = vec3(0.62, 0.70, 0.78);
+    else if (id == MOLTEN) col = vec3(1.0, 0.84, 0.5);
+    else if (id == ACID) col = vec3(0.64, 0.98, 0.1);
+    else if (id == POWER) col = vec3(0.08, 0.98, 0.93);
+    else if (id == STEAM) col = vec3(0.79, 0.81, 0.93);
+    else if (id == BEAM) col = vec3(0.66, 0.43, 0.3);
     else col = vec3(1.0, 0.0, 1.0);
+    if (conductor(id) && life > 0u) col = mix(col, vec3(0.04, 1.0, 1.0), float(life) / 380.0);
     imageStore(out_img, p, vec4(col, 1.0));
 }

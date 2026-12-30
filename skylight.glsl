@@ -14,7 +14,7 @@ void main() {
     barrier();
     for (int y = lane; y < width; y += 64) {
         uint m = uint(imageLoad(state_in, ivec2(x, y)).r);
-        if (m == WALL || m == STONE || m == SAND) {
+        if ((solid(m) && m != ICE) || m == SAND) {
             atomicMin(first, y);
             break;
         }

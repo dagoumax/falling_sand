@@ -8,6 +8,7 @@ layout(set = 0, binding = 2) uniform sampler2D lighting;
 layout(set = 0, binding = 3) uniform sampler2D gases;
 layout(set = 0, binding = 4) uniform sampler2D cave;
 layout(set = 0, binding = 5, rgba16f) uniform readonly image2D effects;
+layout(set = 0, binding = 6, rgba8) uniform readonly image2D plume;
 
 float random_at(ivec2 p) {
     return float(hash_u(p, 5647u) & 65535u) / 65535.0;
@@ -107,12 +108,14 @@ vec3 atmosphere(vec3 bg, ivec2 p, uint m, float life, float t, vec2 light) {
     near_gas = mix(near_gas, gas(pos), 0.81);
     vec2 cloud = (gas(pos + vec2(-4, -4)) + gas(pos + vec2(4, -4)) +
                   gas(pos + vec2(-4, 4)) + gas(pos + vec2(4, 4))) * 0.25;
-    if (m == SMOKE || cloud.r + near_gas.r > 0.001) {
+    if (m == SMOKE || m == STEAM || cloud.r + near_gas.r > 0.001) {
         float billow = noise2(floor(pos / 2.0) * 0.10 + vec2(1.4 * t, 4.0 * t));
         float fog = 0.28 * near_gas.r + 0.76 * cloud.r +
                     0.66 * gas(pos + vec2((billow - 0.5) * 16.0, 7.0)).r;
         if (m == SMOKE) fog += 0.083 * min(life / 85.0, 1.0);
+        if (m == STEAM) fog += 0.24;
         vec3 mist = mix(vec3(0.17, 0.19, 0.27), vec3(0.55, 0.64, 0.74), billow) * (0.48 + 0.52 * light.y);
+        if (m == STEAM) mist += vec3(0.33, 0.32, 0.28);
         bg = mix(bg, mist, min(0.85, fog * (0.65 + 0.49 * billow)));
     }
     if (m == FIRE || near_gas.g + cloud.g > 0.0) {
@@ -134,7 +137,8 @@ void main() {
     vec4 st = imageLoad(state_in, q);
     uint m = uint(st.r);
     float t = float(tick) / 240.0;
-    vec2 light = textureLod(lighting, uv(pos), 0.0).rg;
+    vec4 field = textureLod(lighting, uv(pos), 0.0);
+    vec2 light = field.rg;
     float heat = light.x;
     float sky = light.y;
     vec3 c;
@@ -147,6 +151,32 @@ void main() {
         c *= 0.72 + 0.28 * sky;
     } else if (m == WATER) {
         c = water(q, t, light);
+    } else if (m == ICE) {
+        float veins = noise2(floor(pos * 0.5) * 0.147);
+        c = cavern(pos + vec2(veins * 9.0)) * 0.51 + mix(vec3(0.13,0.48,0.72),vec3(0.65,0.96,1.0),veins);
+        if (abs(veins-0.54) < 0.02 || id_at(q-ivec2(0,1)) != ICE) c += vec3(0.30);
+    } else if (m == METAL || m == POWER) {
+        float stripe = fract((pos.x + pos.y * 1.5) / 29.0);
+        float glint = 1.0 - smoothstep(0.0,0.16,abs(stripe - 0.35));
+        c = vec3(0.37,0.46,0.56) * (0.8 + 0.4 * sky) + 0.16 * glint + random_at(q) * 0.05;
+        if (m == POWER) c = stripe < 0.4 ? vec3(0.022,0.17,0.26) : vec3(0.22,0.88,0.99);
+        if (id_at(q-ivec2(0,1)) != m) c += vec3(0.27);
+        c = mix(c, vec3(1.0,0.19,0.03), smoothstep(230.0,720.0,st.a));
+    } else if (m == MOLTEN) {
+        c = mix(molten(q,t), vec3(1.0,0.87,0.43),0.54);
+    } else if (m == WOOD || m == CHARCOAL) {
+        float rings = noise2(floor(pos / 2.0) * vec2(0.07, 0.69));
+        c = mix(vec3(0.27,0.107,0.06),vec3(0.82,0.50,0.23),rings);
+        if (m == CHARCOAL) c = vec3(0.06,0.048,0.078) + 0.12 * rings;
+        if (m == WOOD && st.g > 0.0) c = mix(vec3(0.17,0.034,0.012), molten(q,t), rings * 0.93);
+    } else if (m == BEAM) {
+        c = rock(q, m, st.b, sky) + vec3(0.24,0.14,0.08);
+        if (q.y % 9 == 0 || (q.x + (q.y / 9 % 2) * 10) % 20 == 0) c *= 0.5;
+        if (st.g < 70.0) c.r += 0.36 * (0.5 + 0.5 * sin(t * 30.0));
+    } else if (m == ACID) {
+        float bubbles = noise2(floor(pos / 2.0) * 0.42 + vec2(0.0, t * 5.0));
+        c = mix(vec3(0.12,0.41,0.045),vec3(0.71,0.99,0.036),bubbles);
+        if (bubbles > 0.84 || id_at(q - ivec2(0,1)) != ACID) c = vec3(0.91,1.0,0.49);
     } else if (m == OIL) {
         float film = 0.5 + 0.5 * sin(pos.x * 0.13 + t * 1.4 + pos.y * 0.3);
         c = mix(vec3(0.16, 0.091, 0.16), vec3(0.37, 0.21, 0.096), film);
@@ -172,11 +202,16 @@ void main() {
         float glow = heat * (0.28 + 0.50 * heat);
         c += vec3(1.0, 0.235, 0.048) * glow * (m == FIRE ? 0.45 : 0.85);
     }
+    float pulse = 0.82 + 0.18 * sin(pos.x * 0.28 + pos.y * 0.14 - t * 17.0);
+    c += vec3(0.015,0.38,0.58) * field.a * pulse;
+    if (conductor(m)) c += vec3(0.11,0.55,0.74) * pulse * (st.g / 255.0);
     if (phase > 0) {
-        c += vec3(1.0, 0.65, 0.31) * fx.z + vec3(0.033, 0.048, 0.066) * length(fx.xy);
-        if (fx.w > 0.0) c += vec3(1.9, 0.76, 0.15) * fx.w;
-        if (fx.w < 0.0) c = mix(c, mix(vec3(0.27, 0.105, 0.064), vec3(1.0, 0.69, 0.25),
-                                    smoothstep(0.48, 0.97, -fx.w)), smoothstep(0.0, 0.32, -fx.w));
+        vec4 fireball = imageLoad(plume, p);
+        c = c * (1.0 - fireball.a) + fireball.rgb;
+        c += vec3(0.31,0.20,0.13) * max(0.0, fx.z - 1.0);
+        if (fx.w > 0.0) c += vec3(1.74, 0.54, 0.074) * fx.w + vec3(0.24,0.33,0.25) * max(0.0, fx.w-1.18);
+        if (fx.w < 0.0) c = mix(c, mix(vec3(0.135, 0.072, 0.09), vec3(1.0, 0.56, 0.18),
+                                    smoothstep(0.39, 0.97, -fx.w)), smoothstep(0.0, 0.32, -fx.w));
     }
     imageStore(out_img, p, vec4(c, 1.0));
 }

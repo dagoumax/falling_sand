@@ -6,19 +6,20 @@ layout(local_size_x = 16, local_size_y = 16) in;
 layout(set = 0, binding = 0, rgba16f) uniform readonly image2D src;
 layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D dst;
 
-vec2 arriving(ivec2 p) {
-    vec3 v = imageLoad(src, clamp(p, ivec2(0), ivec2(width / 4 - 1))).rgb;
-    return v.rg * v.b;
+vec3 arriving(ivec2 p) {
+    vec4 v = imageLoad(src, clamp(p, ivec2(0), ivec2(width / 4 - 1)));
+    return vec3(v.rg * v.b, v.a * max(v.b, 0.66));
 }
 
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     vec4 c = imageLoad(src, p);
-    vec2 axes = max(max(arriving(p + ivec2(1, 0)), arriving(p - ivec2(1, 0))),
+    vec3 axes = max(max(arriving(p + ivec2(1, 0)), arriving(p - ivec2(1, 0))),
                     max(arriving(p + ivec2(0, 1)), arriving(p - ivec2(0, 1))));
-    vec2 diag = max(max(arriving(p + ivec2(1, 1)), arriving(p - ivec2(1, 1))),
+    vec3 diag = max(max(arriving(p + ivec2(1, 1)), arriving(p - ivec2(1, 1))),
                     max(arriving(p + ivec2(1,-1)), arriving(p - ivec2(1,-1))));
-    vec2 light = max(axes * vec2(0.91, 0.94), diag * vec2(0.875, 0.91));
+    vec2 light = max(axes.xy * vec2(0.91, 0.94), diag.xy * vec2(0.875, 0.91));
     c.rg = max(c.rg, light - vec2(0.012, 0.022));
+    c.a = max(c.a, max(0.0, max(axes.z * 0.72, diag.z * 0.62) - 0.046));
     imageStore(dst, p, c);
 }

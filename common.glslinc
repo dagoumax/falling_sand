@@ -9,7 +9,7 @@ layout(push_constant, std430) uniform Params {
     uint brush;
     uint EMPTY, WALL, SAND, WATER, OIL, FIRE, SMOKE, STONE, LAVA;
     uint NMAT, MAX_HP, SMOKE_LIFE, FIRE_LIFE;
-    uint pad0, pad1, pad2;
+    uint ICE, WOOD, CHARCOAL, METAL, MOLTEN, ACID, POWER, STEAM, BEAM, HEAT, CHILL;
 };
 
 const int CHUNK = 64;
@@ -24,6 +24,16 @@ uint hash_u(ivec2 p, uint seed) {
     h = (h ^ (h >> 13u)) * 1274126177u;
     return h ^ (h >> 16u);
 }
+// RGBA：材质、计时或电势或支撑、耐久或气压、温度。不同材质复用互斥属性。
+bool solid(uint m) {
+    return m == WALL || m == STONE || m == ICE || m == WOOD || m == CHARCOAL ||
+           m == METAL || m == POWER || m == BEAM;
+}
+bool gas_cell(uint m) { return m == EMPTY || m == SMOKE || m == STEAM || m == FIRE; }
+bool conductor(uint m) { return m == METAL || m == WATER || m == POWER; }
+bool soluble(uint m) { return m == METAL || m == WOOD || m == CHARCOAL || m == STONE || m == BEAM; }
 vec4 cell(uint m, uint life) {
-    return vec4(float(m), float(life), m == STONE ? float(MAX_HP) : 0.0, 1.0);
+    float temp = m == EMPTY ? 0.0 : m == ICE ? -90.0 : m == FIRE ? 650.0 : m == LAVA ? 1120.0 :
+                 m == MOLTEN ? 930.0 : m == STEAM ? 134.0 : 20.0;
+    return vec4(float(m), float(life), solid(m) && m != WALL ? float(MAX_HP) : 0.0, temp);
 }

@@ -4,6 +4,7 @@ const M = preload("res://materials.gd")
 const Hud = preload("res://hud.gd")
 const World = preload("res://gpu_world.gd")
 const Showcase = preload("res://showcase.gd")
+const Lab = preload("res://lab.gd")
 const Tests = preload("res://tests.gd")
 const W := 1024
 const H := W
@@ -14,6 +15,7 @@ var surface := Texture2DRD.new()
 var seed_data: PackedByteArray
 var brush := M.SAND
 var enhanced := not OS.get_cmdline_user_args().has("--classic")
+var probe_text := "移动鼠标查看物性"
 var pending_explosion := false
 var elapsed := 0.0
 var step_count := 0
@@ -24,7 +26,8 @@ var last_step := 0
 var steps_per_second := 0
 var args := OS.get_cmdline_user_args()
 var shot_step := -1
-var showcase := args.has("--showcase") and not args.has("--self-test")
+var lab := args.has("--lab") and not args.has("--self-test")
+var showcase := args.has("--showcase") and not lab and not args.has("--self-test")
 var replay := false
 @onready var sprite: Sprite2D = $Sprite2D
 @onready var label: Hud = $Label
@@ -42,7 +45,7 @@ func _ready() -> void:
 	if shaders.is_empty():
 		_fail("计算着色器加载失败，请重新导入项目。")
 		return
-	seed_data = Showcase.new().build() if showcase else _demo()
+	seed_data = _build_scene()
 	sprite.position = Vector2(W / 2, H / 2)
 	sprite.texture = surface
 	RenderingServer.call_on_render_thread(_initialize_gpu.bind(shaders, args.has("--self-test")))
@@ -97,7 +100,7 @@ func _process(delta: float) -> void:
 	if replay:
 		if step_count == 40 and args.has("--debug-explode"):
 			action = World.EXPLODE
-			p = Vector2i(477, 684) if showcase else Vector2i(446, H - 60)
+			p = Vector2i(333, 646) if lab else Vector2i(477, 684) if showcase else Vector2i(446, H - 60)
 		elif step_count >= 30 and step_count <= 45 and (args.has("--debug-pour") or args.has("--debug-sand")):
 			action = World.PAINT
 			p = Vector2i(130, 395) if showcase else Vector2i(96, H - 100)
@@ -107,7 +110,7 @@ func _process(delta: float) -> void:
 		replay = false
 	update_count += 1
 	var finish := shot_step > 0 and step_count >= shot_step
-	RenderingServer.call_on_render_thread(_render.bind(steps, action, p, selected, update_count % 30 == 0, finish, enhanced))
+	RenderingServer.call_on_render_thread(_render.bind(steps, action, p, selected, update_count % 30 == 0, finish, enhanced, update_count % 8 == 0 and label.visible))
 	if finish:
 		set_process(false)
 	var now := Time.get_ticks_msec()
@@ -117,15 +120,40 @@ func _process(delta: float) -> void:
 		last_stats = now
 		_update_label()
 
-func _render(steps: int, action: int, p: Vector2i, selected: int, stats: bool, finish: bool, use_effects: bool) -> void:
+func _render(steps: int, action: int, p: Vector2i, selected: int, stats: bool, finish: bool, use_effects: bool, inspect_cell: bool) -> void:
 	world.enhanced = use_effects
 	world.advance(steps, action, p, selected)
 	if finish:
 		var shot := world.screenshot()
 		var counts := World.counts(world.snapshot())
 		_save_shot.call_deferred(shot, counts)
-	elif stats:
-		world.request_active_count(_receive_stats)
+	else:
+		if stats:
+			world.request_active_count(_receive_stats)
+		if inspect_cell:
+			world.request_probe(p, _receive_sample)
+
+func _receive_sample(data: PackedByteArray) -> void:
+	if data.size() == 16:
+		_show_reading.call_deferred(data.to_float32_array())
+
+func _show_reading(value: PackedFloat32Array) -> void:
+	var id := int(value[0])
+	if id < 0 or id >= M.COUNT:
+		probe_text = ""
+		return
+	probe_text = "空气" if id == M.EMPTY else "%s  %.0f°" % [M.NAMES[id], value[3]]
+	if id in [M.EMPTY, M.STEAM, M.FIRE, M.SMOKE]:
+		probe_text += "  压力 %.1f" % value[2]
+	elif id == M.BEAM:
+		probe_text += "  支撑 %d" % int(value[1])
+	elif id in [M.METAL, M.WATER, M.POWER]:
+		probe_text += "  电势 %d" % int(value[1])
+	elif id == M.ACID:
+		probe_text += "  酸度 %d" % int(value[1])
+	elif value[2] > 0:
+		probe_text += "  耐久 %d" % int(value[2])
+	_update_label()
 
 func _receive_stats(data: PackedByteArray) -> void:
 	if data.size() >= 4:
@@ -152,6 +180,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if key >= KEY_0 and key <= KEY_8:
 		brush = M.KEYS[key - KEY_0]
+	elif key in M.HOTKEYS:
+		brush = M.EXTRA[M.HOTKEYS.find(key)]
 	elif key == KEY_V:
 		enhanced = not enhanced
 	elif key == KEY_H:
@@ -160,8 +190,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		pending_explosion = true
 	elif key == KEY_R or key == KEY_TAB:
 		if key == KEY_TAB:
-			showcase = not showcase
-			seed_data = Showcase.new().build() if showcase else _demo()
+			var next_lab := showcase
+			showcase = not showcase and not lab
+			lab = next_lab
+			seed_data = _build_scene()
 		step_count = 0
 		last_step = 0
 		last_stats = Time.get_ticks_msec()
@@ -171,13 +203,21 @@ func _unhandled_input(event: InputEvent) -> void:
 	_update_label()
 
 func _update_label() -> void:
-	label.refresh(brush, showcase, enhanced, "块 %d/256    ·    %d 步/s    ·    %d FPS" % [active_count, steps_per_second, Engine.get_frames_per_second()])
+	var scene_name := "反应工坊" if lab else "双瀑洞窟" if showcase else "沙盒场景"
+	label.refresh(brush, scene_name, enhanced, probe_text, "块 %d/256    ·    %d 步/s    ·    %d FPS" % [active_count, steps_per_second, Engine.get_frames_per_second()])
 
 func _exit_tree() -> void:
 	surface.texture_rd_rid = RID()
 	RenderingServer.call_on_render_thread(world.release)
 	# 只在退出时等待清理命令，防止独立渲染线程尚未执行，场景引用已被释放。
 	RenderingServer.force_sync()
+
+func _build_scene() -> PackedByteArray:
+	if lab:
+		return Lab.new().build()
+	if showcase:
+		return Showcase.new().build()
+	return _demo()
 
 func _demo() -> PackedByteArray:
 	var cells := PackedInt32Array()
@@ -211,7 +251,7 @@ func _demo() -> PackedByteArray:
 	for y in range(H - 80, H - 40):
 		for x in range(48, 145):
 			cells[y * W + x] = M.LAVA
-	# 打包成 float 纹理数据（R=ID, G=生命, B=血量）
+	# 打包成 float 纹理数据（R=ID, G=寿命, B=耐久, A=温度）
 	var floats := PackedFloat32Array()
 	floats.resize(W * H * 4)
 	var i := 0
@@ -220,6 +260,6 @@ func _demo() -> PackedByteArray:
 		floats[i] = float(mid)
 		floats[i + 1] = float((v >> 8) & 0xFF)
 		floats[i + 2] = M.HP if mid == M.STONE else 0.0
-		floats[i + 3] = 1.0
+		floats[i + 3] = 0.0 if mid == M.EMPTY else 1120.0 if mid == M.LAVA else (650.0 if mid == M.FIRE else 20.0)
 		i += 4
 	return floats.to_byte_array()

@@ -1,10 +1,10 @@
 extends RefCounted
 ## 只在渲染线程操作全局 RenderingDevice；所有资源都由本对象持有。
 const M = preload("res://materials.gd")
-const SHADERS := ["schedule", "sand_sim", "resolve", "paint", "explode", "classic",
-	"burst", "skylight", "emit", "propagate", "palette"]
+const SHADERS := ["schedule", "environment", "sand_sim", "resolve", "paint", "explode", "classic",
+	"burst", "inspect", "skylight", "emit", "propagate", "palette"]
 const LIGHT_STEPS := 20 # 4×4 光照网格，偶数轮回到 light[0]
-const BURST_TICKS := 176
+const BURST_TICKS := 264
 const MAX_BURSTS := 6
 const BURST_EXTENT := 272 # 包含重力抛物线的最大绘制范围
 static var cave_image: Image
@@ -25,10 +25,13 @@ var enhanced := true
 var light: Array[RID] = []
 var gas: RID
 var effects: RID
+var plume: RID
+var probe: RID
 var roof: RID
 var cave: RID
 var linear_filter: RID
 var bursts: Array[Vector3i] = []
+var conditioned: RID
 var states: Array[RID] = []
 var tiles: RID
 var plans: RID
@@ -88,6 +91,8 @@ func _setup_lighting() -> bool:
 	light = [_field(width / 4), _field(width / 4)]
 	gas = _field(width / 4)
 	effects = _field(width)
+	plume = _texture(true)
+	probe = _own(rd.storage_buffer_create(16))
 	roof = _own(rd.storage_buffer_create(width * 4))
 	var sampler := RDSamplerState.new()
 	sampler.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
@@ -99,7 +104,7 @@ func _setup_lighting() -> bool:
 	fmt.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
 	fmt.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT
 	cave = _own(rd.texture_create(fmt, RDTextureView.new(), [cave_image.get_data()]))
-	for rid in [light[0], light[1], gas, effects, roof, linear_filter, cave]:
+	for rid in [light[0], light[1], gas, effects, plume, probe, roof, linear_filter, cave]:
 		if not rid.is_valid():
 			return false
 	return true
@@ -112,7 +117,7 @@ func _bindings(key: String, shader: RID, items: Array) -> bool:
 		if key == "palette" and u.binding in [2, 3, 4]:
 			u.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE
 			u.add_id(linear_filter)
-		elif rid in [tiles, rules, plans, roof]:
+		elif rid in [tiles, rules, plans, roof, probe]:
 			u.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
 		else:
 			u.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
@@ -144,8 +149,9 @@ func setup(device: RenderingDevice, shaders: Dictionary, size: int, seed_data: P
 	plans = _own(rd.storage_buffer_create(width * width * 4))
 	rules = _own(rd.storage_buffer_create(table.size(), table))
 	states = [_texture(false, seed_data), _texture(false, seed_data)]
+	conditioned = _texture(false)
 	display = _texture(true)
-	if _resources.size() != 6 or not _setup_lighting():
+	if _resources.size() != 7 or not _setup_lighting():
 		return false
 	for key in SHADERS:
 		var shader := _own(rd.shader_create_from_spirv(shaders[key]))
@@ -159,16 +165,18 @@ func setup(device: RenderingDevice, shaders: Dictionary, size: int, seed_data: P
 			var inputs: Array
 			match key:
 				"schedule": inputs = [tiles]
-				"sand_sim": inputs = [tiles, states[i], plans, rules]
-				"resolve": inputs = [tiles, states[i], plans, states[1 - i]]
+				"environment": inputs = [tiles, states[i], conditioned]
+				"sand_sim": inputs = [tiles, conditioned, plans, rules, states[i]]
+				"resolve": inputs = [tiles, conditioned, plans, states[1 - i]]
 				"paint": inputs = [tiles, states[i]]
 				"explode": inputs = [tiles, states[i], plans]
 				"classic": inputs = [states[i], display]
-				"burst": inputs = [effects]
+				"burst": inputs = [effects, plume, states[i]]
+				"inspect": inputs = [states[i], probe]
 				"skylight": inputs = [states[i], roof]
 				"emit": inputs = [states[i], roof, light[0], gas, effects]
 				"propagate": inputs = [light[i], light[1 - i]]
-				"palette": inputs = [states[i], display, light[LIGHT_STEPS % 2], gas, cave, effects]
+				"palette": inputs = [states[i], display, light[LIGHT_STEPS % 2], gas, cave, effects, plume]
 			if not _bindings(key, shader, inputs):
 				return false
 	return true
@@ -203,6 +211,7 @@ func advance(steps: int, action := NONE, mouse := Vector2i.ZERO, brush := M.EMPT
 	var list := rd.compute_list_begin()
 	_dispatch(list, "schedule", 1)
 	for s in steps:
+		_dispatch(list, "environment", width / 16)
 		_dispatch(list, "sand_sim", width / 16)
 		_dispatch(list, "resolve", width / 16)
 		front = 1 - front
@@ -238,6 +247,14 @@ func _draw_world(list: int) -> void:
 	for i in LIGHT_STEPS:
 		_dispatch(list, "propagate", width / 64, i)
 	_dispatch(list, "palette", width / 16, has_burst)
+
+func request_probe(p: Vector2i, callback: Callable) -> void:
+	_params[2] = p.x
+	_params[3] = p.y
+	var list := rd.compute_list_begin()
+	_dispatch(list, "inspect", 1)
+	rd.compute_list_end()
+	rd.buffer_get_data_async(probe, callback, 0, 16)
 
 func request_active_count(callback: Callable) -> void:
 	rd.buffer_get_data_async(tiles, callback, 0, 4)

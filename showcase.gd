@@ -10,6 +10,7 @@ func _column(x: int, top: int, bottom: int, mat: int, life := 0) -> void:
 		data[i] = mat
 		data[i + 1] = life
 		data[i + 2] = M.HP if mat == M.STONE else 0
+		data[i + 3] = 1120.0 if mat == M.LAVA else (650.0 if mat == M.FIRE else 20.0)
 
 func _jag(x: float) -> int:
 	return roundi(5.0 * sin(0.089 * x) + 2.5 * sin(0.23 * x) + 1.8 * cos(0.59 * x))

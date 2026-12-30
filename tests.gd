@@ -23,7 +23,8 @@ func put(a: PackedFloat32Array, p: Vector2i, id: int, life := 0) -> void:
 	var i := (p.y * SIZE + p.x) * 4
 	a[i] = id
 	a[i + 1] = life
-	a[i + 2] = M.HP if id == M.STONE else 0
+	a[i + 2] = M.HP if id in [M.STONE, M.WOOD, M.CHARCOAL, M.METAL, M.BEAM, M.ICE, M.POWER] else 0
+	a[i + 3] = {M.EMPTY: 0, M.FIRE: 650, M.LAVA: 1120, M.ICE: -90, M.MOLTEN: 930, M.STEAM: 134}.get(id, 20)
 
 func at(a: PackedFloat32Array, p: Vector2i) -> int:
 	return int(a[(p.y * SIZE + p.x) * 4])
@@ -48,7 +49,7 @@ func rules() -> void:
 	# 沙水完成上方互换，未参与交换的油可以独立下落。
 	column([M.SAND, M.WATER, M.OIL, 0], [M.WATER, M.SAND, 0, M.OIL])
 	column([M.LAVA, M.OIL, 0], [M.LAVA, M.FIRE, 0])
-	column([M.LAVA, M.WATER, 0], [M.STONE, M.SMOKE, 0])
+	column([M.LAVA, M.WATER, 0], [M.STONE, M.STEAM, 0])
 	column([M.SAND, 0, 0], [0, M.SAND, 0])
 	column([M.WATER, 0, 0], [0, M.WATER, 0])
 	var a := empty()
@@ -56,7 +57,8 @@ func rules() -> void:
 	put(a, P + Vector2i.RIGHT, M.WATER)
 	sim.reset(a.to_byte_array())
 	sim.advance(1)
-	check(World.counts(sim.snapshot())[M.SMOKE] == 2, "fire + water duplicated smoke")
+	var products := World.counts(sim.snapshot())
+	check(products[M.STEAM] == 1 and products[M.SMOKE] == 1, "water boils and fire goes out exactly once")
 	a = empty()
 	for dx in [-1, 1]:
 		put(a, P + Vector2i(dx, -1), M.SAND)
@@ -86,7 +88,7 @@ func reactions() -> void:
 	sim.advance(1)
 	var b := sim.snapshot()
 	check(at(b, P) == M.SAND and World.counts(b)[M.WATER] == 0, "reaction blocks swap")
-	check(World.counts(b)[M.SMOKE] == 2, "reaction output count")
+	check(World.counts(b)[M.SMOKE] == 1 and World.counts(b)[M.STEAM] == 1, "reaction output count")
 	# 最后一单位寿命只能产生一份烟，烟耗尽后消失。
 	a = empty()
 	put(a, P, M.FIRE, 1)
@@ -163,6 +165,44 @@ func conservation() -> void:
 			baseline = end_state
 		else:
 			check(end_state == baseline, "mixed material determinism, batch %d" % batch)
+
+func blast_materials() -> void:
+	var a := empty()
+	var center := (P.y * SIZE + P.x) * 4
+	var wood := P + Vector2i(-6, 0)
+	var ice := P + Vector2i(6, 0)
+	var metal := P + Vector2i(0, 6)
+	var beam := P + Vector2i(0, -6)
+	put(a, wood, M.WOOD)
+	a[center - 6*4 + 2] = 58.0
+	put(a, ice, M.ICE)
+	put(a, metal, M.METAL)
+	put(a, beam, M.BEAM, 255)
+	sim.reset(a.to_byte_array())
+	sim.advance(1, World.EXPLODE, P)
+	var b := sim.snapshot()
+	check(b[center+2] > 100.0, "blast creates pressure at source")
+	check(at(b, ice) == M.WATER, "blast melts ice")
+	var w := center - 6*4
+	check(at(b, wood) == M.WOOD and b[w+1] > 0 and b[w+2] == 58.0, "blast ignites without repairing wood")
+	var m := center + 6*SIZE*4
+	check(at(b, metal) == M.METAL and b[m+2] > 0 and b[m+2] < M.HP and b[m+3] > 100, "blast heats and dents metal")
+	check(at(b, beam) == M.SAND, "blast breaks weaker beam at same distance")
+	sim.advance(1)
+	check(sim.snapshot()[center+2] < b[center+2], "blast pressure disperses")
+	# 将高压烟雾抛到普通空气中，确保压力不被携带到远端。
+	a = empty()
+	var smoke := P + Vector2i(26, 0)
+	put(a, smoke, M.SMOKE, 100)
+	a[center + 26*4 + 2] = 100.0
+	sim.reset(a.to_byte_array())
+	sim.advance(1, World.EXPLODE, P)
+	b = sim.snapshot()
+	var ejected := false
+	for i in range(0, b.size(), 4):
+		if int(b[i]) == M.SMOKE:
+			ejected = b[i+2] == 0 and (i / 4) % SIZE > P.x + World.BLAST_RADIUS
+	check(ejected and b[center+26*4+2] > 10, "gas ejection leaves pressure behind")
 
 func explosions() -> void:
 	var a := empty()
@@ -285,6 +325,189 @@ func visuals() -> void:
 			check(sim.screenshot().get_pixel(0, 0).is_equal_approx(Color8(15, 15, 23)), "classic background")
 	sim.enhanced = true
 
+func advance_steps(n: int) -> void:
+	while n > 0:
+		var batch := mini(n, World.MAX_STEPS)
+		sim.advance(batch)
+		n -= batch
+
+func thermal() -> void:
+	var a := empty()
+	var idx := (P.y * SIZE + P.x) * 4
+	put(a, P, M.METAL)
+	put(a, P + Vector2i.RIGHT, M.METAL)
+	a[idx + 3] = 420
+	sim.reset(a.to_byte_array())
+	sim.advance(1)
+	var b := sim.snapshot()
+	check(b[idx+3] < 420 and b[idx+7] > 50, "heat conducted through metal across tile seam")
+	a = empty()
+	put(a, P, M.ICE)
+	put(a, P + Vector2i.RIGHT, M.WATER)
+	for x in [0, 1, 2]:
+		put(a, P + Vector2i(x, 1), M.WALL)
+	put(a, P + Vector2i(2, 0), M.WALL)
+	sim.reset(a.to_byte_array())
+	advance_steps(4)
+	check(at(sim.snapshot(), P + Vector2i.RIGHT) == M.ICE, "ice freezes adjacent trapped water")
+	sim.advance(1, World.PAINT, P, M.HEAT)
+	sim.advance(1)
+	check(at(sim.snapshot(), P) == M.WATER, "thaw with heat brush")
+	sim.advance(1, World.PAINT, P, M.CHILL)
+	sim.advance(1)
+	var frozen := World.counts(sim.snapshot())
+	check(frozen[M.ICE] == 2 and frozen[M.WATER] == 0, "cold brush freezes both moving cells")
+	a = empty()
+	put(a, P, M.WATER)
+	a[idx+3] = 130
+	sim.reset(a.to_byte_array())
+	sim.advance(1)
+	check(at(sim.snapshot(), P) == M.STEAM, "boil water")
+	advance_steps(238)
+	check(World.counts(sim.snapshot())[M.WATER] == 1, "condense steam without loss")
+	a = empty()
+	put(a, P, M.METAL)
+	a[idx+3] = 750
+	sim.reset(a.to_byte_array())
+	sim.advance(1)
+	check(at(sim.snapshot(), P) == M.MOLTEN, "metal liquefies")
+	advance_steps(168)
+	check(World.counts(sim.snapshot())[M.METAL] == 1, "molten metal solidifies")
+	column([M.MOLTEN, M.WATER, 0], [M.METAL, M.STEAM, 0])
+	a = empty()
+	put(a, P, M.WATER)
+	a[idx+3] = 74
+	sim.reset(a.to_byte_array())
+	sim.advance(1)
+	check(sim.snapshot()[idx+SIZE*4+3] > 73, "falling water transports heat")
+
+func chemistry() -> void:
+	var a := empty()
+	put(a, P, M.WOOD)
+	put(a, P + Vector2i.LEFT, M.FIRE, 100)
+	put(a, P + Vector2i.RIGHT, M.WOOD)
+	sim.reset(a.to_byte_array())
+	sim.advance(3)
+	var idx := (P.y * SIZE + P.x) * 4
+	check(sim.snapshot()[idx+5] > 0, "fire spreads between logs")
+	advance_steps(220)
+	check(World.counts(sim.snapshot())[M.CHARCOAL] == 2, "burning logs carbonize")
+	a = empty()
+	put(a, P, M.ACID, 230)
+	put(a, P + Vector2i.DOWN, M.STONE)
+	put(a, P + Vector2i.LEFT, M.WALL)
+	put(a, P + Vector2i.RIGHT, M.WALL)
+	sim.reset(a.to_byte_array())
+	advance_steps(10)
+	var b := sim.snapshot()
+	check(b[idx+1] < 230 and b[idx+SIZE*4+2] < M.HP, "acid and wall durability")
+	advance_steps(42)
+	var n := World.counts(sim.snapshot())
+	check(n[M.STONE] == 0 and n[M.WALL] == 2 and n[M.ACID] == 1, "acid opens rock, not fixed wall")
+	put(a, P, M.ACID, 7)
+	put(a, P + Vector2i.LEFT, M.WATER)
+	sim.reset(a.to_byte_array())
+	sim.advance(1)
+	check(at(sim.snapshot(), P) == M.WATER, "spent acid becomes water")
+
+func circuits() -> void:
+	var a := empty()
+	put(a, P + Vector2i(-8, 0), M.POWER, 255)
+	for dx in range(-7, 1):
+		put(a, P + Vector2i(dx, 0), M.METAL)
+	put(a, P + Vector2i.RIGHT, M.WATER)
+	put(a, P + Vector2i(2, 0), M.WALL)
+	put(a, P + Vector2i(1, 1), M.WALL)
+	sim.reset(a.to_byte_array())
+	advance_steps(12)
+	var idx := (P.y * SIZE + P.x) * 4
+	var b := sim.snapshot()
+	check(b[idx+1] > 200 and b[idx+5] > 200, "charge reaches water through metal")
+	check(b[idx+9] == 0, "fixed wall insulates")
+	put(b, P + Vector2i(-8,0), M.EMPTY)
+	sim.reset(b.to_byte_array())
+	advance_steps(258)
+	check(sim.snapshot()[idx+1] == 0, "charge dissipates after disconnect")
+	a = empty()
+	put(a, P, M.POWER, 255)
+	put(a, P + Vector2i.RIGHT, M.OIL)
+	sim.reset(a.to_byte_array())
+	sim.advance(1)
+	check(at(sim.snapshot(), P + Vector2i.RIGHT) == M.FIRE, "power ignites oil")
+
+func mechanics() -> void:
+	var a := empty()
+	var idx := (P.y * SIZE + P.x) * 4
+	put(a, P, M.STEAM, 230)
+	sim.reset(a.to_byte_array())
+	advance_steps(40)
+	var vented := sim.snapshot()[idx+2]
+	for direction in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+		put(a, P + direction, M.WALL)
+	sim.reset(a.to_byte_array())
+	advance_steps(40)
+	var b := sim.snapshot()
+	check(b[idx+2] > 35 and b[idx+2] > vented + 30, "confined steam builds pressure")
+	put(b, P + Vector2i.UP, M.EMPTY)
+	sim.reset(b.to_byte_array())
+	advance_steps(12)
+	check(sim.snapshot()[idx+2] < 15, "opening releases pressure")
+	put(a, P + Vector2i.LEFT, M.STONE)
+	a[idx-1] = 124.0
+	sim.reset(a.to_byte_array())
+	advance_steps(62)
+	var remaining := sim.snapshot()[idx-2]
+	check(remaining > 0 and remaining < M.HP, "pressure gradually damages stone")
+	advance_steps(16)
+	check(World.counts(sim.snapshot())[M.STONE] == 0, "pressure ruptures weak enclosure")
+	check(sim.snapshot()[idx+2] < 30.0, "steam vents through the broken seal")
+	a = empty()
+	put(a, P + Vector2i.LEFT, M.STONE)
+	for i in 40:
+		put(a, P + Vector2i(i, 0), M.BEAM, 255)
+	sim.reset(a.to_byte_array())
+	advance_steps(260)
+	b = sim.snapshot()
+	check(World.counts(b)[M.BEAM] == 40, "anchored bridge stays intact")
+	sim.advance(1, World.ERASE, P - Vector2i(17, 0))
+	advance_steps(264)
+	var n := World.counts(sim.snapshot())
+	check(n[M.BEAM] == 0 and n[M.SAND] == 40, "remove anchor to collapse bridge")
+	for mat in M.EXTRA:
+		if mat >= M.COUNT:
+			continue
+		sim.reset(empty().to_byte_array())
+		sim.advance(1, World.PAINT, P, mat)
+		check(at(sim.snapshot(), P) == mat, "brush %s" % M.NAMES[mat])
+
+func workshop(demo: World) -> void:
+	var data := preload("res://lab.gd").new().build()
+	var baseline := PackedFloat32Array()
+	for batch in [1, 8]:
+		demo.reset(data)
+		for i in range(256 / batch):
+			demo.advance(batch)
+			if (i + 1) * batch == 128:
+				var mid := demo.snapshot()
+				check(mid[(850*1024+188)*4+2] > 0.5, "workshop steam escapes the chamber")
+		var b := demo.snapshot()
+		print("LAB batch=", batch, " counts=", World.counts(b), " hash=", hash(b))
+		if batch == 1:
+			baseline = b
+		else:
+			check(b == baseline, "workshop state equality with different batching")
+	# 验证电路、酸液、热传导和支点同时处于工作状态。
+	check(baseline[(370*1024+760)*4+1] > 0, "live water in workshop")
+	check(baseline[(382*1024+190)*4] != M.STONE, "acid opens workshop plug")
+	check(int(baseline[(640*1024+500)*4]) == M.BEAM, "workshop bridge intact")
+	check(int(baseline[(862*1024+188)*4]) != M.STONE, "steam breaks the workshop seal")
+	check(World.counts(baseline)[M.ICE] > 73 * 104, "workshop ice grows")
+	demo.advance(1, World.EXPLODE, Vector2i(327, 645))
+	demo.advance(1, World.EXPLODE, Vector2i(696, 645))
+	for i in 36:
+		demo.advance(8)
+	check(World.counts(demo.snapshot())[M.BEAM] == 0, "workshop bridge falls after both cuts")
+
 func run(device: RenderingDevice, shaders: Dictionary, demo: World, seed_data: PackedByteArray) -> Array[String]:
 	sim = World.new()
 	if not sim.setup(device, shaders, SIZE, empty().to_byte_array()):
@@ -296,7 +519,12 @@ func run(device: RenderingDevice, shaders: Dictionary, demo: World, seed_data: P
 	sleeping()
 	conservation()
 	explosions()
+	blast_materials()
 	visuals()
+	thermal()
+	chemistry()
+	circuits()
+	mechanics()
 	sim.release()
 	var baseline := PackedFloat32Array()
 	var initial := World.counts(seed_data.to_float32_array())
@@ -314,6 +542,7 @@ func run(device: RenderingDevice, shaders: Dictionary, demo: World, seed_data: P
 			baseline = b
 		else:
 			check(b == baseline, "demo full-state equality, batch %d" % batch)
+	workshop(demo)
 	demo.reset(seed_data)
 	check(demo.snapshot() == seed_data.to_float32_array(), "reset")
 	print("GPU checks: ", checks, " failures: ", failures.size())

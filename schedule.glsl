@@ -3,7 +3,7 @@
 #include "common.glslinc"
 #include "tiles.glslinc"
 
-// 一个工作组内部同步即可，避免每帧将活跃块列表读回 CPU。
+// 调度涵盖物性与移动两个阶段。一个工作组内部同步，避免把活跃块列表读回 CPU。
 layout(local_size_x = 256) in;
 shared uint previous[256];
 
