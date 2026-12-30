@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://p2f3mghv7wmo"
+path="res://.godot/imported/palette.glsl-bedf9bbd6b76398cb8d96e059bf75e52.res"
+
+[deps]
+
+source_file="res://palette.glsl"
+dest_files=["res://.godot/imported/palette.glsl-bedf9bbd6b76398cb8d96e059bf75e52.res"]
+
+[params]
+
