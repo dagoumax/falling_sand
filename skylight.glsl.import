@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://36outlqp1pxj"
+path="res://.godot/imported/skylight.glsl-ea37ce2111ad1b20d7529794792ed7ec.res"
+
+[deps]
+
+source_file="res://skylight.glsl"
+dest_files=["res://.godot/imported/skylight.glsl-ea37ce2111ad1b20d7529794792ed7ec.res"]
+
+[params]
+

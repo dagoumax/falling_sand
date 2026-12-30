@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://ctudjem2a2bgp"
+path="res://.godot/imported/propagate.glsl-88e028f227cc81bf124b89a2d593b6d5.res"
+
+[deps]
+
+source_file="res://propagate.glsl"
+dest_files=["res://.godot/imported/propagate.glsl-88e028f227cc81bf124b89a2d593b6d5.res"]
+
+[params]
+

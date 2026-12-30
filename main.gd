@@ -1,7 +1,9 @@
 extends Node2D
 ## 主线程负责输入与时间，GPUWorld 在渲染线程运行。
 const M = preload("res://materials.gd")
+const Hud = preload("res://hud.gd")
 const World = preload("res://gpu_world.gd")
+const Showcase = preload("res://showcase.gd")
 const Tests = preload("res://tests.gd")
 const W := 1024
 const H := W
@@ -11,6 +13,7 @@ var world := World.new()
 var surface := Texture2DRD.new()
 var seed_data: PackedByteArray
 var brush := M.SAND
+var enhanced := not OS.get_cmdline_user_args().has("--classic")
 var pending_explosion := false
 var elapsed := 0.0
 var step_count := 0
@@ -21,9 +24,10 @@ var last_step := 0
 var steps_per_second := 0
 var args := OS.get_cmdline_user_args()
 var shot_step := -1
+var showcase := args.has("--showcase") and not args.has("--self-test")
 var replay := false
 @onready var sprite: Sprite2D = $Sprite2D
-@onready var label: Label = $Label
+@onready var label: Hud = $Label
 
 func _ready() -> void:
 	set_process(false)
@@ -38,7 +42,7 @@ func _ready() -> void:
 	if shaders.is_empty():
 		_fail("计算着色器加载失败，请重新导入项目。")
 		return
-	seed_data = _demo()
+	seed_data = Showcase.new().build() if showcase else _demo()
 	sprite.position = Vector2(W / 2, H / 2)
 	sprite.texture = surface
 	RenderingServer.call_on_render_thread(_initialize_gpu.bind(shaders, args.has("--self-test")))
@@ -81,7 +85,7 @@ func _process(delta: float) -> void:
 	var p := Vector2i(get_global_mouse_position().floor())
 	var action := World.NONE
 	var selected := brush
-	if Rect2i(0, 0, W, H).has_point(p) and not replay:
+	if Rect2i(0, 0, W, H).has_point(p) and not replay and label.button_at(label.get_local_mouse_position()) < 0:
 		if pending_explosion:
 			action = World.EXPLODE
 		elif Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
@@ -93,17 +97,17 @@ func _process(delta: float) -> void:
 	if replay:
 		if step_count == 40 and args.has("--debug-explode"):
 			action = World.EXPLODE
-			p = Vector2i(446, H - 60)
+			p = Vector2i(477, 684) if showcase else Vector2i(446, H - 60)
 		elif step_count >= 30 and step_count <= 45 and (args.has("--debug-pour") or args.has("--debug-sand")):
 			action = World.PAINT
-			p = Vector2i(96, H - 100)
+			p = Vector2i(130, 395) if showcase else Vector2i(96, H - 100)
 			selected = M.SAND if args.has("--debug-sand") else M.WATER
 	step_count += steps
 	if replay and shot_step < 0 and step_count >= 46:
 		replay = false
 	update_count += 1
 	var finish := shot_step > 0 and step_count >= shot_step
-	RenderingServer.call_on_render_thread(_render.bind(steps, action, p, selected, update_count % 30 == 0, finish))
+	RenderingServer.call_on_render_thread(_render.bind(steps, action, p, selected, update_count % 30 == 0, finish, enhanced))
 	if finish:
 		set_process(false)
 	var now := Time.get_ticks_msec()
@@ -113,7 +117,8 @@ func _process(delta: float) -> void:
 		last_stats = now
 		_update_label()
 
-func _render(steps: int, action: int, p: Vector2i, selected: int, stats: bool, finish: bool) -> void:
+func _render(steps: int, action: int, p: Vector2i, selected: int, stats: bool, finish: bool, use_effects: bool) -> void:
+	world.enhanced = use_effects
 	world.advance(steps, action, p, selected)
 	if finish:
 		var shot := world.screenshot()
@@ -136,13 +141,27 @@ func _save_shot(shot: Image, counts: PackedInt32Array) -> void:
 	get_tree().quit(0 if error == OK else 1)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not is_processing() or replay or not event is InputEventKey or not event.pressed or event.echo:
+	if not is_processing() or replay:
 		return
-	if event.keycode >= KEY_0 and event.keycode <= KEY_8:
-		brush = M.KEYS[event.keycode - KEY_0]
-	elif event.keycode == KEY_E:
+	var key := -1
+	if event is InputEventKey and event.pressed and not event.echo:
+		key = event.keycode
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		key = label.button_at(label.get_local_mouse_position())
+	if key < 0:
+		return
+	if key >= KEY_0 and key <= KEY_8:
+		brush = M.KEYS[key - KEY_0]
+	elif key == KEY_V:
+		enhanced = not enhanced
+	elif key == KEY_H:
+		label.visible = not label.visible
+	elif key == KEY_E:
 		pending_explosion = true
-	elif event.keycode == KEY_R:
+	elif key == KEY_R or key == KEY_TAB:
+		if key == KEY_TAB:
+			showcase = not showcase
+			seed_data = Showcase.new().build() if showcase else _demo()
 		step_count = 0
 		last_step = 0
 		last_stats = Time.get_ticks_msec()
@@ -152,7 +171,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	_update_label()
 
 func _update_label() -> void:
-	label.text = "1沙 2水 3油 4火 5烟 6石 7墙 8岩浆 | E爆炸 0/右键擦除 R重置 | %s | 块 %d/256 | %d 步/s | FPS %d" % [M.NAMES[brush], active_count, steps_per_second, Engine.get_frames_per_second()]
+	label.refresh(brush, showcase, enhanced, "块 %d/256    ·    %d 步/s    ·    %d FPS" % [active_count, steps_per_second, Engine.get_frames_per_second()])
 
 func _exit_tree() -> void:
 	surface.texture_rd_rid = RID()

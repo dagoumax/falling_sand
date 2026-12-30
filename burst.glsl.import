@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dc5qfvl4q1xyx"
+path="res://.godot/imported/burst.glsl-d29795bd07db5f3bf94742c8477b5687.res"
+
+[deps]
+
+source_file="res://burst.glsl"
+dest_files=["res://.godot/imported/burst.glsl-d29795bd07db5f3bf94742c8477b5687.res"]
+
+[params]
+

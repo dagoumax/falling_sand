@@ -202,6 +202,89 @@ func explosions() -> void:
 	var after := World.counts(sim.snapshot())
 	check(after[M.WALL] == 1 and after[M.STONE] == 0, "consecutive blasts preserve walls and break rock")
 
+# 在真实 GPU 上检查显示结果，不依赖特定显卡的精确像素舍入。
+func _draw(a: PackedFloat32Array) -> Image:
+	sim.reset(a.to_byte_array())
+	sim.advance(1)
+	return sim.screenshot()
+
+func visuals() -> void:
+	var a := empty()
+	var bg := _draw(a)
+	check(bg.get_size() == Vector2i(SIZE, SIZE), "native display resolution")
+	check(bg.get_pixel(60, 64).a == 1.0, "opaque output")
+	# 一格厚的水平顶板应遮住下方天光。
+	for x in SIZE:
+		put(a, Vector2i(x, 30), M.WALL)
+	var shade := _draw(a)
+	check(shade.get_pixel(63, 72).b < bg.get_pixel(63, 72).b * 0.65, "thin ceiling shades the cave")
+	a = empty()
+	for m in [M.LAVA, M.FIRE]:
+		put(a, Vector2i(44, 63), m, 160 if m == M.FIRE else 0)
+		var lit := _draw(a)
+		var near_heat := lit.get_pixel(56, 63).r - bg.get_pixel(56, 63).r
+		var far_heat := lit.get_pixel(110, 63).r - bg.get_pixel(110, 63).r
+		check(near_heat > 0.15 and near_heat > far_heat + 0.1, "falloff of material %d" % m)
+	for y in SIZE:
+		put(a, Vector2i(64, y), M.STONE)
+	var blocked := _draw(a)
+	check(blocked.get_pixel(74, 63).r <= bg.get_pixel(74, 63).r + 0.012, "thin wall blocks warm light")
+	a = empty()
+	for x in SIZE:
+		for y in range(75, SIZE):
+			put(a, Vector2i(x, y), M.WATER)
+	var before := _draw(a)
+	var cells := sim.snapshot()
+	for i in 5:
+		sim.advance(8)
+	var after := sim.screenshot()
+	check(sim.snapshot() == cells, "animated water leaves physics unchanged")
+	check(before.get_region(Rect2i(8, 75, 96, 30)).get_data() != after.get_region(Rect2i(8, 75, 96, 30)).get_data(), "water ripple animation")
+	check(after.get_pixel(48, 75).g > after.get_pixel(48, 120).g, "water surface highlights")
+	a = empty()
+	put(a, P, M.SMOKE, 150)
+	var dense := _draw(a)
+	put(a, P, M.SMOKE, 3)
+	var fading := _draw(a)
+	check(dense.get_pixel(63, 62).r > fading.get_pixel(63, 62).r, "smoke fades with life")
+	sim.advance(2)
+	check(sim.screenshot().get_data() == bg.get_data(), "no smoke after expiry")
+	a = empty()
+	sim.reset(a.to_byte_array())
+	sim.advance(1, World.EXPLODE, P)
+	var flash := sim.screenshot()
+	check(flash.get_pixelv(P).r > 0.9, "blast flash")
+	sim.advance(8)
+	sim.advance(8)
+	var shock := sim.screenshot()
+	var bright := 0
+	for y in SIZE:
+		for x in SIZE:
+			if shock.get_pixel(x, y).r > 0.7:
+				bright += 1
+	check(bright > 25, "visible spark trails")
+	check(shock.get_data() != flash.get_data(), "expanding shockwave")
+	for i in range(World.BURST_TICKS / 8):
+		sim.advance(8)
+	check(sim.screenshot().get_data() == bg.get_data(), "effect expires")
+	for i in range(World.MAX_BURSTS + 3):
+		sim.advance(1, World.EXPLODE, Vector2i(i * 12, 0))
+	check(sim.bursts.size() == World.MAX_BURSTS, "effect pool is bounded")
+	check(_draw(a).get_data() == bg.get_data(), "reset removes all effects")
+	var enhanced_cells := PackedFloat32Array()
+	for enabled in [true, false]:
+		sim.enhanced = enabled
+		sim.reset(a.to_byte_array())
+		sim.advance(1, World.PAINT, P, M.SAND)
+		sim.advance(4, World.PAINT, Vector2i(66, 83), M.WATER)
+		sim.advance(8, World.EXPLODE, P)
+		if enabled:
+			enhanced_cells = sim.snapshot()
+		else:
+			check(sim.snapshot() == enhanced_cells, "identical state with effects disabled")
+			check(sim.screenshot().get_pixel(0, 0).is_equal_approx(Color8(15, 15, 23)), "classic background")
+	sim.enhanced = true
+
 func run(device: RenderingDevice, shaders: Dictionary, demo: World, seed_data: PackedByteArray) -> Array[String]:
 	sim = World.new()
 	if not sim.setup(device, shaders, SIZE, empty().to_byte_array()):
@@ -213,6 +296,7 @@ func run(device: RenderingDevice, shaders: Dictionary, demo: World, seed_data: P
 	sleeping()
 	conservation()
 	explosions()
+	visuals()
 	sim.release()
 	var baseline := PackedFloat32Array()
 	var initial := World.counts(seed_data.to_float32_array())
